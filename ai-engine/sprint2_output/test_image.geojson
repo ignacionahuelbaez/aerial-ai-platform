@@ -1,0 +1,153 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "82eaa841-3486-4261-a1e6-83f165a287a8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      },
+      "properties": {
+        "detection_id": "82eaa841-3486-4261-a1e6-83f165a287a8",
+        "class_name": "bus",
+        "class_id": 5,
+        "confidence": 0.9401524662971497,
+        "bbox_normalized": [
+          0.49384400248527527,
+          0.4434150755405426,
+          0.9782244563102722,
+          0.46208152174949646
+        ],
+        "bbox_pixels": null,
+        "attributes": {
+          "orientation": "horizontal",
+          "size_category": "large"
+        },
+        "timestamp_ns": 1797384223552570368
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "df68ee53-9128-40e0-ae3e-1d58efe2fba4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      },
+      "properties": {
+        "detection_id": "df68ee53-9128-40e0-ae3e-1d58efe2fba4",
+        "class_name": "person",
+        "class_id": 0,
+        "confidence": 0.8882198929786682,
+        "bbox_normalized": [
+          0.9140907526016235,
+          0.5896044969558716,
+          0.17134881019592285,
+          0.44803640246391296
+        ],
+        "bbox_pixels": null,
+        "attributes": {
+          "size_category": "medium"
+        },
+        "timestamp_ns": 1797384223552585984
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "87a8021b-e194-406a-b589-ecf873246187",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      },
+      "properties": {
+        "detection_id": "87a8021b-e194-406a-b589-ecf873246187",
+        "class_name": "person",
+        "class_id": 0,
+        "confidence": 0.8782548308372498,
+        "bbox_normalized": [
+          0.17697863280773163,
+          0.6035926342010498,
+          0.23690855503082275,
+          0.4672497808933258
+        ],
+        "bbox_pixels": null,
+        "attributes": {
+          "size_category": "large"
+        },
+        "timestamp_ns": 1797384223552594944
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "fff07656-bef8-498b-94f2-ca828a926d32",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      },
+      "properties": {
+        "detection_id": "fff07656-bef8-498b-94f2-ca828a926d32",
+        "class_name": "person",
+        "class_id": 0,
+        "confidence": 0.8557726740837097,
+        "bbox_normalized": [
+          0.3503250777721405,
+          0.5875576138496399,
+          0.1498873382806778,
+          0.41828441619873047
+        ],
+        "bbox_pixels": null,
+        "attributes": {
+          "size_category": "medium"
+        },
+        "timestamp_ns": 1797384223552601600
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "7ebbf9bd-538c-4bad-b3a5-d67dd8d59038",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          0,
+          0
+        ]
+      },
+      "properties": {
+        "detection_id": "7ebbf9bd-538c-4bad-b3a5-d67dd8d59038",
+        "class_name": "person",
+        "class_id": 0,
+        "confidence": 0.6219195127487183,
+        "bbox_normalized": [
+          0.04253535717725754,
+          0.6613091230392456,
+          0.08501706272363663,
+          0.2928617298603058
+        ],
+        "bbox_pixels": null,
+        "attributes": {
+          "size_category": "medium"
+        },
+        "timestamp_ns": 1797384223552606976
+      }
+    }
+  ],
+  "summary": {
+    "total": 5,
+    "by_class": {
+      "bus": 1,
+      "person": 4
+    }
+  }
+}

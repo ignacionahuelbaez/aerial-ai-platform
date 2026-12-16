@@ -1,0 +1,125 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.5
+    container_name: aerial-postgres
+    environment:
+      POSTGRES_DB: aerial
+      POSTGRES_USER: aerial
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aerial}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aerial -d aerial"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 512M
+
+  redis:
+    image: redis:7-alpine
+    container_name: aerial-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+
+  api:
+    build:
+      context: ../../backend
+      dockerfile: ../infrastructure/docker/Dockerfile.backend
+    container_name: aerial-api
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aerial:${POSTGRES_PASSWORD:-aerial}@postgres:5432/aerial
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: development
+      LOG_LEVEL: INFO
+      STORAGE_LOCAL_PATH: /data/uploads
+    volumes:
+      - ../../backend:/app/backend:ro
+      - ./data:/data
+      - ./models:/models:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  worker:
+    build:
+      context: ../../ai-engine
+      dockerfile: ../infrastructure/docker/Dockerfile.ai-engine
+    container_name: aerial-worker
+    environment:
+      DATABASE_URL: postgresql+asyncpg://aerial:${POSTGRES_PASSWORD:-aerial}@postgres:5432/aerial
+      REDIS_URL: redis://redis:6379/0
+      ENVIRONMENT: development
+      LOG_LEVEL: INFO
+      MODEL_PATH: /models
+      INFERENCE_DEVICE: cuda:0
+    volumes:
+      - ../../ai-engine:/app/ai-engine:ro
+      - ./data:/data
+      - ./models:/models:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    deploy:
+      replicas: 1
+
+  dashboard:
+    build:
+      context: ../../dashboard
+      dockerfile: ../infrastructure/docker/Dockerfile.dashboard
+    container_name: aerial-dashboard
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_WS_URL: ws://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - api
+    develop:
+      watch:
+        - action: sync
+          path: ../../dashboard/src
+          target: /app/dashboard/src
+        - action: rebuild
+          path: ../../dashboard/package.json
+
+volumes:
+  pgdata:
+  redisdata:

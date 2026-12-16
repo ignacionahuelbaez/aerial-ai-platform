@@ -1,0 +1,13 @@
+SPRINT 2 - RESUMEN
+==================================================
+Modelo: yolo11n
+Backend: pytorch
+Device: cpu
+Tiempo total: 94.4 ms
+  - Preprocess: 6.5 ms
+  - Inference:  87.8 ms
+  - Postprocess: 0.1 ms
+
+Detecciones: 5
+  - bus: 1
+  - person: 4

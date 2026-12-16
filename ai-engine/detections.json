@@ -1,0 +1,92 @@
+{
+  "model": "yolo11n.pt",
+  "image": "output.jpg",
+  "num_detections": 5,
+  "detections": [
+    {
+      "class_id": 5,
+      "class_name": "bus",
+      "confidence": 0.9402,
+      "bbox_xyxy": [
+        3.83,
+        229.36,
+        796.19,
+        728.41
+      ],
+      "bbox_xywh": [
+        3.83,
+        229.36,
+        792.36,
+        499.05
+      ]
+    },
+    {
+      "class_id": 0,
+      "class_name": "person",
+      "confidence": 0.8882,
+      "bbox_xyxy": [
+        671.02,
+        394.83,
+        809.81,
+        878.71
+      ],
+      "bbox_xywh": [
+        671.02,
+        394.83,
+        138.79,
+        483.88
+      ]
+    },
+    {
+      "class_id": 0,
+      "class_name": "person",
+      "confidence": 0.8783,
+      "bbox_xyxy": [
+        47.4,
+        399.57,
+        239.3,
+        904.19
+      ],
+      "bbox_xywh": [
+        47.4,
+        399.57,
+        191.9,
+        504.63
+      ]
+    },
+    {
+      "class_id": 0,
+      "class_name": "person",
+      "confidence": 0.8558,
+      "bbox_xyxy": [
+        223.06,
+        408.69,
+        344.47,
+        860.44
+      ],
+      "bbox_xywh": [
+        223.06,
+        408.69,
+        121.41,
+        451.75
+      ]
+    },
+    {
+      "class_id": 0,
+      "class_name": "person",
+      "confidence": 0.6219,
+      "bbox_xyxy": [
+        0.02,
+        556.07,
+        68.89,
+        872.36
+      ],
+      "bbox_xywh": [
+        0.02,
+        556.07,
+        68.86,
+        316.29
+      ]
+    }
+  ]
+}

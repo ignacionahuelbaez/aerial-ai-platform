@@ -1,0 +1,12 @@
+# Sprint 2 - Configuración del Pipeline Consolidado
+model: "yolo11n"
+confidence_threshold: 0.25
+iou_threshold: 0.45
+max_det: 300
+classes: null  # null = todas las clases COCO
+input_shape: [640, 640]
+letterbox: true
+letterbox_auto: true      # auto=True para paridad con Ultralytics
+letterbox_stride: 32      # stride del modelo YOLOv11
+save_annotated: true
+output_dir: "sprint2_output"
