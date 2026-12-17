@@ -9,26 +9,24 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, func, delete, update, and_, or_
-from sqlalchemy.dialects.postgresql import insert as pg_insert
+from geoalchemy2 import functions as geo_func
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from geoalchemy2 import functions as geo_func
-from geoalchemy2.shape import to_shape
 
 from aerial.database.models import (
-    Job,
-    Frame,
     Detection,
-    Track,
     Event,
-    Zone,
-    JobStatus,
     EventType,
+    Frame,
+    Job,
+    JobStatus,
+    Track,
     TrackState,
+    Zone,
 )
 from aerial.logging import get_logger
-from aerial.metrics import track_duration, DB_QUERY_DURATION
+from aerial.metrics import DB_QUERY_DURATION, track_duration
 
 logger = get_logger(__name__)
 

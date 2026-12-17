@@ -6,10 +6,11 @@ Uses Redis Streams for durable, ordered message processing with consumer groups.
 
 import json
 import uuid
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, AsyncGenerator, Callable
+from typing import Any
 from uuid import UUID
 
 import redis.asyncio as redis
@@ -20,7 +21,6 @@ from aerial.logging import get_logger
 from aerial.metrics import (
     QUEUE_DEPTH,
     QUEUE_PROCESSING_DURATION,
-    increment_counter,
     observe_histogram,
 )
 
@@ -160,13 +160,13 @@ class JobQueue:
         )
 
         results = []
-        for stream, msgs in messages:
+        for _stream, msgs in messages:
             for msg_id, data in msgs:
                 try:
                     job_msg = JobMessage.from_json(data["data"])
                     results.append((msg_id, job_msg))
                 except Exception as e:
-                    logger.error("job_deserialize_failed", msg_id=msg_id, error=str(e))
+                    logger.exception("job_deserialize_failed", msg_id=msg_id, error=str(e))
                     await r.xack(self.queue_name, self._consumer_group, msg_id)
 
         return results
@@ -252,13 +252,13 @@ class FrameQueue:
 
         messages = await r.xread({queue: "0"}, count=count, block=block_ms)
         results = []
-        for stream, msgs in messages:
+        for _stream, msgs in messages:
             for msg_id, data in msgs:
                 try:
                     frame_msg = FrameMessage.from_json(data["data"])
                     results.append((msg_id, frame_msg))
                 except Exception as e:
-                    logger.error("frame_deserialize_failed", msg_id=msg_id, error=str(e))
+                    logger.exception("frame_deserialize_failed", msg_id=msg_id, error=str(e))
 
         return results
 
@@ -323,10 +323,10 @@ async def job_processor(
                             {"queue_name": "jobs"},
                         )
                     except Exception as e:
-                        logger.error("job_processing_failed", job_id=str(job_msg.job_id), error=str(e))
+                        logger.exception("job_processing_failed", job_id=str(job_msg.job_id), error=str(e))
                         await queue.nack(msg_id, requeue=True)
             except Exception as e:
-                logger.error("worker_error", worker_id=worker_id, error=str(e))
+                logger.exception("worker_error", worker_id=worker_id, error=str(e))
                 await __import__("asyncio").sleep(1)
 
     import asyncio

@@ -77,6 +77,14 @@ EXPORT_REQUESTS = Counter(
     registry=registry,
 )
 
+# Event Metrics (shared with ai-engine for consistency)
+EVENTS_EMITTED = Counter(
+    "aerial_events_emitted_total",
+    "Total number of events emitted",
+    ["event_type"],  # detection_new, track_start, track_lost, zone_enter, zone_exit
+    registry=registry,
+)
+
 P = ParamSpec("P")
 R = TypeVar("R")
 
@@ -102,6 +110,21 @@ def track_http(metric: Histogram, labels: dict[str, str] | None = None):
         import asyncio
         return async_wrapper if asyncio.iscoroutinefunction(func) else sync_wrapper
     return decorator
+
+
+def increment_counter(metric: Counter, labels: dict[str, str] | None = None, value: float = 1.0) -> None:
+    """Increment a counter metric."""
+    metric.labels(**(labels or {})).inc(value)
+
+
+def set_gauge(metric: Gauge, value: float, labels: dict[str, str] | None = None) -> None:
+    """Set a gauge metric value."""
+    metric.labels(**(labels or {})).set(value)
+
+
+def observe_histogram(metric: Histogram, value: float, labels: dict[str, str] | None = None) -> None:
+    """Observe a histogram metric."""
+    metric.labels(**(labels or {})).observe(value)
 
 
 def get_metrics() -> bytes:

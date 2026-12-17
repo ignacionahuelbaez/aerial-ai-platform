@@ -5,15 +5,15 @@ Uses Redis Pub/Sub for lightweight event broadcasting to WebSocket handlers.
 """
 
 import json
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, AsyncGenerator, Callable
+from typing import Any
 from uuid import UUID
 
 import redis.asyncio as redis
 
-from aerial.config import settings
 from aerial.logging import get_logger
 from aerial.metrics import EVENTS_EMITTED, increment_counter
 
@@ -207,7 +207,7 @@ class EventSubscriber:
                 event = Event.from_json(message["data"])
                 yield event
             except Exception as e:
-                logger.error("event_parse_failed", error=str(e), data=message["data"][:200])
+                logger.exception("event_parse_failed", error=str(e), data=message["data"][:200])
 
     @asynccontextmanager
     async def subscription(

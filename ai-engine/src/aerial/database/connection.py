@@ -5,9 +5,10 @@ Uses SQLAlchemy 2.0 with asyncpg for high-performance PostgreSQL access.
 Includes connection pooling, health checks, and graceful shutdown.
 """
 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -15,7 +16,6 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from sqlalchemy import text
 
 from aerial.config import settings
 from aerial.logging import get_logger
@@ -123,7 +123,7 @@ async def health_check() -> dict:
                 "server_time": row.server_time.isoformat() if row.server_time else None,
             }
     except Exception as e:
-        logger.error("database_health_check_failed", error=str(e))
+        logger.exception("database_health_check_failed", error=str(e))
         return {"status": "unhealthy", "error": str(e)}
 
 

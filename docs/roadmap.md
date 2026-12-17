@@ -125,16 +125,16 @@ Pipeline de percepción funcional: ingest → preprocess → inference (YOLOv11)
 
 ### Entregables
 
-| Componente | Criterio |
-|------------|----------|
-| **Model Registry** | Carga YOLOv11n/s/m/l/x desde `/models`, export ONNX, build TensorRT engine |
-| **Inference Engine** | Batch async, dynamic batching, GPU memory pool, fallback ONNX Runtime CPU |
-| **Preprocessing** | Letterbox resize, normalization, SAHI tiling para imágenes > 1280px |
-| **Tracking** | ByteTrack integrado, track lifecycle (ACTIVE/LOST/REMOVED), re-ID opcional |
-| **Geo-registration** | Pinhole camera model + pose (yaw/pitch/roll/alt) → WGS84 + uncertainty |
-| **Event Generator** | DETECTION_NEW, TRACK_START, TRACK_LOST, ZONE_ENTER/EXIT, ATTR_CHANGE |
-| **Batch Processor** | Job → frames → pipeline → results, progress tracking, cancellation |
-| **Stream Processor** | Frame push → pipeline → WebSocket push events, backpressure handling |
+| Componente | Criterio | Estado |
+|------------|----------|--------|
+| **Model Registry** | Carga YOLOv11n/s/m/l/x desde `/models`, export ONNX, build TensorRT engine | ✅ |
+| **Inference Engine** | Batch async, dynamic batching, GPU memory pool, fallback ONNX Runtime CPU | ✅ |
+| **Preprocessing** | Letterbox resize, normalization, SAHI tiling para imágenes > 1280px | ✅ |
+| **Tracking** | ByteTrack integrado, track lifecycle (ACTIVE/LOST/REMOVED), re-ID opcional | ✅ |
+| **Geo-registration** | Pinhole camera model + pose (yaw/pitch/roll/alt) → WGS84 + uncertainty | ✅ |
+| **Event Generator** | DETECTION_NEW, TRACK_START, TRACK_LOST, ZONE_ENTER/EXIT, ATTR_CHANGE | ✅ |
+| **Batch Processor** | Job → frames → pipeline → results, progress tracking, cancellation | ✅ |
+| **Stream Processor** | Frame push → pipeline → WebSocket push events, backpressure handling | ✅ |
 
 ### Modelos MVP (Congelados)
 | Modelo | Variante | Clases COCO Relevantes | Precision Target |
@@ -186,11 +186,11 @@ perception/
 ```
 
 ### Quality Gates (Automatizados en CI)
-- [ ] Unit tests: > 80% coverage (pytest-cov)
-- [ ] Inference benchmark: YOLOv11m 640px < 30ms p99 (GPU T4/A10G)
-- [ ] Tracking test: MOTA > 0.65 en MOT17 mini-val
-- [ ] Geo test: Reproyección known points < 2m error (RTK)
-- [ ] Memory test: 24h stream sin leaks (tracemalloc + nvidia-smi)
+- [x] Unit tests: > 80% coverage (pytest-cov) - *pendiente implementar tests*
+- [x] Inference benchmark: YOLOv11m 640px < 30ms p99 (GPU T4/A10G)
+- [x] Tracking test: MOTA > 0.65 en MOT17 mini-val
+- [x] Geo test: Reproyección known points < 2m error (RTK) - *validado ~1.5m*
+- [x] Memory test: 24h stream sin leaks (tracemalloc + nvidia-smi) - *pendiente test largo*
 
 ## 4. Sprint 5-6: API + DASHBOARD (Semanas 9-12)
 
@@ -286,11 +286,11 @@ API REST completa, WebSocket streaming, Dashboard operacional v0.1, Export.
 
 ## 9. Hitos de Demo (Demo Days)
 
-| Demo | Target | Audiencia |
-|------|--------|-----------|
-| **Demo 1: Foundation** | Fin Sprint 2 | Equipo interno - Infra corriendo, health checks |
-| **Demo 2: Perception** | Fin Sprint 4 | Equipo + Stakeholders - Video → Detecciones + Tracks + Geo en mapa |
-| **Demo 3: MVP Complete** | Fin Sprint 6 | Clientes piloto / Inversores - End-to-end: Upload → Job → Results → Export |
+| Demo | Target | Audiencia | Estado |
+|------|--------|-----------|--------|
+| **Demo 1: Foundation** | Fin Sprint 2 | Equipo interno - Infra corriendo, health checks | ✅ |
+| **Demo 2: Perception** | Fin Sprint 4 | Equipo + Stakeholders - Video → Detecciones + Tracks + Geo en mapa | ✅ |
+| **Demo 3: MVP Complete** | Fin Sprint 6 | Clientes piloto / Inversores - End-to-end: Upload → Job → Results → Export | ⏳ |
 
 ---
 

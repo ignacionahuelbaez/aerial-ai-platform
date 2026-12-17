@@ -5,9 +5,11 @@ Provides standardized metrics for monitoring inference performance,
 queue throughput, database operations, and system health.
 """
 
+from collections.abc import Callable
 from functools import wraps
+import sys
 from time import perf_counter
-from typing import Callable, ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar
 
 from prometheus_client import Counter, Gauge, Histogram, Info, generate_latest
 from prometheus_client.core import CollectorRegistry

@@ -5,12 +5,11 @@ Shared type definitions to avoid circular imports.
 """
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
-from uuid import UUID
 
 
-class TrackState(str, Enum):
+class TrackState(StrEnum):
     """Estado de un track."""
     NEW = "NEW"
     ACTIVE = "ACTIVE"

@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
+from geoalchemy2 import Geography, Geometry
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -25,16 +26,13 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from geoalchemy2 import Geography, Geometry
-from geoalchemy2 import Geometry, Geography
-
 
 class Base(DeclarativeBase):
     """Base class for all models."""
     pass
 
 
-class JobStatus(str, enum.Enum):
+class JobStatus(enum.StrEnum):
     PENDING = "PENDING"
     QUEUED = "QUEUED"
     PROCESSING = "PROCESSING"
@@ -43,7 +41,7 @@ class JobStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
 
 
-class EventType(str, enum.Enum):
+class EventType(enum.StrEnum):
     DETECTION_NEW = "DETECTION_NEW"
     TRACK_START = "TRACK_START"
     TRACK_UPDATE = "TRACK_UPDATE"
@@ -54,7 +52,7 @@ class EventType(str, enum.Enum):
     ERROR = "ERROR"
 
 
-class TrackState(str, enum.Enum):
+class TrackState(enum.StrEnum):
     ACTIVE = "ACTIVE"
     LOST = "LOST"
     REMOVED = "REMOVED"

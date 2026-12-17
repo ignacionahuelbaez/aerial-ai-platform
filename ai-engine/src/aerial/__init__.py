@@ -10,10 +10,10 @@ __author__ = "Aerial AI Platform Team"
 __license__ = "MIT"
 
 from aerial.config import settings
-from aerial.logging import setup_logging, get_logger
+from aerial.logging import get_logger, setup_logging
 
 __all__ = [
+    "get_logger",
     "settings",
     "setup_logging",
-    "get_logger",
 ]

@@ -8,7 +8,6 @@ pose estimation, and optional DEM for terrain correction.
 import math
 from dataclasses import dataclass
 from typing import Any
-from uuid import UUID
 
 import numpy as np
 import pyproj
@@ -16,7 +15,6 @@ from pyproj import Transformer
 
 from aerial.config import settings
 from aerial.logging import get_logger
-from aerial.metrics import GEO_REGISTRATION_DURATION, GEO_UNCERTAINTY, observe_histogram
 
 logger = get_logger(__name__)
 
@@ -93,36 +91,38 @@ class CameraPose:
 
     def get_rotation_matrix(self) -> np.ndarray:
         """Get rotation matrix from camera frame to ENU."""
-        # Camera frame: X=right, Y=down, Z=forward
+        # Camera frame: X=right, Y=down, Z=forward (optical axis)
         # ENU frame: X=east, Y=north, Z=up
-        # Need to rotate camera to ENU
+        # Body frame (FLU): X=forward, Y=left, Z=up
+        
+        # For a nadir (downward-looking) camera, the camera-to-body rotation is fixed:
+        # Camera Z (forward/optical) -> -Body Z (down)
+        # Camera X (right) -> Body X (forward)
+        # Camera Y (down) -> -Body Y (right, since Body Y is left)
+        R_cam_body = np.array([
+            [1, 0, 0],      # Cam X -> Body X
+            [0, -1, 0],     # Cam Y -> -Body Y
+            [0, 0, -1]      # Cam Z -> -Body Z
+        ], dtype=np.float64)
 
+        # Body to ENU via yaw, pitch, roll (Z-Y-X convention)
         yaw = math.radians(self.yaw)
         pitch = math.radians(self.pitch)
         roll = math.radians(self.roll)
 
-        # Rotation from camera to body (assuming camera aligned with body)
-        # Camera: X=right, Y=down, Z=forward
-        # Body (FLU): X=forward, Y=left, Z=up
-        R_cam_body = np.array([
-            [0, 0, 1],
-            [-1, 0, 0],
-            [0, -1, 0]
-        ], dtype=np.float64)
-
-        # Body to ENU
+        # R = R_z(yaw) * R_y(pitch) * R_x(roll)
         R_body_enu = np.array([
             [math.cos(yaw), -math.sin(yaw), 0],
             [math.sin(yaw), math.cos(yaw), 0],
             [0, 0, 1]
         ]) @ np.array([
-            [1, 0, 0],
-            [0, math.cos(pitch), -math.sin(pitch)],
-            [0, math.sin(pitch), math.cos(pitch)]
-        ]) @ np.array([
-            [math.cos(roll), 0, math.sin(roll)],
+            [math.cos(pitch), 0, math.sin(pitch)],
             [0, 1, 0],
-            [-math.sin(roll), 0, math.cos(roll)]
+            [-math.sin(pitch), 0, math.cos(pitch)]
+        ]) @ np.array([
+            [1, 0, 0],
+            [0, math.cos(roll), -math.sin(roll)],
+            [0, math.sin(roll), math.cos(roll)]
         ])
 
         return R_body_enu @ R_cam_body
@@ -165,9 +165,10 @@ class GeoProjector:
 
     def _init_transformers(self) -> None:
         """Initialize coordinate transformers."""
-        # ENU local tangent plane at pose origin
+        # Use Transverse Mercator centered at pose origin as local tangent plane approximation
+        # This is a common approach for ENU (East-North-Up) local frame
         enu_crs = pyproj.CRS.from_proj4(
-            f"+proj=enu +lat_0={self.pose.lat} +lon_0={self.pose.lon} +h_0={self.pose.alt} +units=m"
+            f"+proj=tmerc +lat_0={self.pose.lat} +lon_0={self.pose.lon} +k=1 +x_0=0 +y_0=0 +ellps=WGS84 +units=m"
         )
         wgs84_crs = pyproj.CRS.from_epsg(4326)
 
@@ -256,11 +257,10 @@ class GeoProjector:
             return None
 
         try:
-            import rasterio
             # Convert ENU to DEM CRS coordinates
             # This is simplified - in production, proper CRS transformation needed
             row, col = ~self.dem_transform * (east, north)
-            row, col = int(round(row)), int(round(col))
+            row, col = round(row), round(col)
 
             if 0 <= row < self.dem_data.shape[0] and 0 <= col < self.dem_data.shape[1]:
                 return float(self.dem_data[row, col])
@@ -448,5 +448,5 @@ def create_projector_from_metadata(
         return GeoProjector(intrinsics, pose, dem_path)
 
     except Exception as e:
-        logger.error("projector_creation_failed", error=str(e))
+        logger.exception("projector_creation_failed", error=str(e))
         return None

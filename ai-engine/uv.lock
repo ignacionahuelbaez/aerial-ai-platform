@@ -83,6 +83,12 @@ tensorrt = [
     { name = "tensorrt", marker = "sys_platform == 'linux'" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "ruff" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.13.0" },
@@ -128,6 +134,12 @@ requires-dist = [
     { name = "ultralytics", specifier = ">=8.2.0" },
 ]
 provides-extras = ["dev", "tensorrt", "export", "docs"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=2.4.1" },
+    { name = "ruff", specifier = ">=0.17.7" },
+]
 
 [[package]]
 name = "affine"

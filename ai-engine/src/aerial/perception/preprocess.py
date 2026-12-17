@@ -4,20 +4,16 @@ Image preprocessing for Aerial AI Engine.
 Handles decoding, resizing, normalization, tiling (SAHI), and batching.
 """
 
-import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import cv2
 import numpy as np
 import torch
-from PIL import Image
 
-from aerial.config import settings
 from aerial.logging import get_logger
-from aerial.metrics import track_duration, FRAME_PROCESSING_DURATION
+from aerial.metrics import FRAME_PROCESSING_DURATION, track_duration
 
 logger = get_logger(__name__)
 
@@ -90,7 +86,7 @@ def letterbox_resize(
     scale = min(target_w / w, target_h / h)
 
     # Compute new dimensions
-    new_w, new_h = int(round(w * scale)), int(round(h * scale))
+    new_w, new_h = round(w * scale), round(h * scale)
 
     # Resize
     resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
@@ -100,7 +96,7 @@ def letterbox_resize(
         # Pad to stride multiple
         pad_w = (stride - new_w % stride) % stride
         pad_h = (stride - new_h % stride) % stride
-        
+
         # Center the padding
         pad_left = pad_w // 2
         pad_right = pad_w - pad_left
@@ -112,7 +108,7 @@ def letterbox_resize(
         pad_h = (stride - new_h % stride) % stride
         pad_w_total = max(pad_w, target_w - new_w)
         pad_h_total = max(pad_h, target_h - new_h)
-        
+
         pad_left = pad_w_total // 2
         pad_right = pad_w_total - pad_left
         pad_top = pad_h_total // 2
@@ -157,7 +153,7 @@ def preprocess_frame(
 
     if letterbox:
         resized, scale, padding = letterbox_resize(
-            image, target_shape, 
+            image, target_shape,
             stride=letterbox_stride,
             auto=letterbox_auto,
         )
@@ -325,7 +321,7 @@ def merge_sahi_detections(
         return []
 
     all_boxes = []
-    for det, tile_info in zip(detections, tile_infos):
+    for det, tile_info in zip(detections, tile_infos, strict=False):
         # Convert normalized bbox to original image coordinates
         x, y, w, h = det["bbox"]
         # Denormalize to tile coordinates

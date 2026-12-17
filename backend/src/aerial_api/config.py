@@ -5,7 +5,7 @@ Configuration management for Aerial API.
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -52,9 +52,16 @@ class RedisSettings(BaseSettings):
 
 
 class StorageSettings(BaseSettings):
-    local_path: Path = Path("/data/uploads")
+    local_path: Path = Path("./data/uploads")
     max_file_size: int = 500 * 1024 * 1024  # 500MB
     allowed_extensions: list[str] = [".jpg", ".jpeg", ".png", ".tif", ".tiff", ".mp4", ".mov", ".avi"]
+
+    @field_validator("local_path", mode="before")
+    @classmethod
+    def expand_path(cls, v: str | Path | None) -> Path | None:
+        if v is None:
+            return None
+        return Path(v).expanduser().resolve()
 
 
 class Settings(BaseSettings):

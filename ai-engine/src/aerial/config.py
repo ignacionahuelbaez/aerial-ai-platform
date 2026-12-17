@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class DatabaseSettings(BaseSettings):
     """PostgreSQL + PostGIS connection settings.
-    
+
     IMPORTANT: For production, POSTGRES_PASSWORD must be set via environment variable.
     The default 'CHANGE_ME_IN_PRODUCTION' is ONLY for local development.
     """
@@ -42,7 +42,7 @@ class DatabaseSettings(BaseSettings):
 
 class RedisSettings(BaseSettings):
     """Redis connection settings for queue, cache, pub/sub.
-    
+
     NOTE: For production, set REDIS_PASSWORD environment variable.
     The default None (no password) is ONLY for local development.
     """
@@ -151,7 +151,7 @@ class MetricsSettings(BaseSettings):
 
 class Settings(BaseSettings):
     """Main application settings.
-    
+
     PRODUCTION CHECKLIST (see docs/deployment.md for details):
     - Set POSTGRES_PASSWORD (required, no default)
     - Set REDIS_PASSWORD (recommended)

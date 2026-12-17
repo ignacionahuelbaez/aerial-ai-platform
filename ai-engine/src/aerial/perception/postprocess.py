@@ -4,18 +4,20 @@ Post-processing for Aerial AI Engine.
 Handles geo-registration, semantic filtering, attribute enrichment, and event generation.
 """
 
-import math
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 import numpy as np
-from shapely.geometry import Point, Polygon, shape
+from shapely.geometry import Point, shape
 
-from aerial.config import settings
 from aerial.logging import get_logger
 from aerial.metrics import EVENTS_EMITTED, increment_counter
-from aerial.perception.geo import GeoProjector, GeoRegistrationResult, create_projector_from_metadata
+from aerial.perception.geo import (
+    GeoProjector,
+    GeoRegistrationResult,
+    create_projector_from_metadata,
+)
 from aerial.queue.events import Event, get_event_publisher
 
 logger = get_logger(__name__)
@@ -88,9 +90,8 @@ class SemanticFilter:
                     continue
 
             # Zone filter
-            if self.zone_filters and det.geo_location:
-                if not self._check_zones(det):
-                    continue
+            if self.zone_filters and det.geo_location and not self._check_zones(det):
+                continue
 
             filtered.append(det)
 
@@ -103,7 +104,7 @@ class SemanticFilter:
 
         point = Point(det.geo_location.lon, det.geo_location.lat)
 
-        for zone_name, zone_config in self.zone_filters.items():
+        for _zone_name, zone_config in self.zone_filters.items():
             zone_type = zone_config.get("type", "inclusion")
             zone_polygon = zone_config.get("polygon")
 
@@ -114,9 +115,7 @@ class SemanticFilter:
                 polygon = shape(zone_polygon)
                 inside = polygon.contains(point)
 
-                if zone_type == "inclusion" and not inside:
-                    return False
-                elif zone_type == "exclusion" and inside:
+                if (zone_type == "inclusion" and not inside) or (zone_type == "exclusion" and inside):
                     return False
             except Exception:
                 continue

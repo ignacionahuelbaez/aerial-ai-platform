@@ -12,11 +12,14 @@ Generates multiple output formats:
 import csv
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from dataclasses import dataclass, asdict
 
 import cv2
+import numpy as np
+
+from aerial.logging import get_logger
 
 
 def _to_python_native(val: Any) -> Any:
@@ -33,10 +36,6 @@ def _to_python_native(val: Any) -> Any:
         return [_to_python_native(v) for v in val]
     else:
         return str(val)
-import numpy as np
-
-from aerial.tracking.manager import TrackedObject, TrackState
-from aerial.logging import get_logger
 
 logger = get_logger(__name__)
 
@@ -56,7 +55,7 @@ class ProcessingStats:
     start_time: float = 0.0
     end_time: float = 0.0
     errors: list[str] = None
-    
+
     def __post_init__(self):
         if self.errors is None:
             self.errors = []
@@ -79,23 +78,23 @@ class OutputWriter:
     """
     Writes multiple output formats for video processing results.
     """
-    
+
     def __init__(self, output_dir: Path, config: dict):
         self.output_dir = Path(output_dir)
         self.config = config
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        
+
         self.video_writer: cv2.VideoWriter | None = None
         self.tracks_file = None
         self.geojson_file = None
         self.motion_csv_file = None
         self.summary_file = None
-        
+
         # Accumulated data
         self.all_tracks: list = []
         self.frame_detections: list = []
         self.track_counter = 0
-        
+
         # Config
         self.video_codec = config.get("video_codec", "mp4v")
         self.save_annotated = config.get("save_annotated", True)
@@ -104,13 +103,13 @@ class OutputWriter:
         self.save_motion_csv = config.get("save_motion_csv", True)
         self.save_summary = config.get("save_summary", True)
         self.annotations_config = config.get("annotations", {})
-    
+
     def initialize(self, fps: float, resolution: tuple[int, int], codec: str | None = None) -> None:
         """Initialize video writer and output files."""
         self.fps = fps
         self.resolution = resolution  # (width, height)
         self.video_codec = codec or self.video_codec
-        
+
         # Initialize video writer
         if self.save_annotated:
             fourcc = cv2.VideoWriter_fourcc(*self.video_codec)
@@ -125,18 +124,18 @@ class OutputWriter:
                 logger.warning("video_writer_failed", path=str(video_path))
             else:
                 logger.info("video_writer_initialized", path=str(video_path), fps=fps, resolution=resolution)
-        
+
         # Open JSON files for streaming writes
         if self.save_tracks_json:
             tracks_path = self.output_dir / "tracks.json"
             self.tracks_file = open(tracks_path, 'w')
             # Don't write opening here - _write_tracks_json will write complete JSON
-        
+
         if self.save_tracks_geojson:
             geojson_path = self.output_dir / "tracks.geojson"
             self.geojson_file = open(geojson_path, 'w')
             # Don't write opening here - _write_geojson will write complete GeoJSON
-        
+
         # CSV for motion summary
         if self.save_motion_csv:
             csv_path = self.output_dir / "motion_summary.csv"
@@ -150,9 +149,9 @@ class OutputWriter:
                 "confidence_avg", "confidence_min", "bbox_area_avg_norm",
                 "total_detections"
             ])
-        
+
         logger.info("output_writer_initialized", output_dir=str(self.output_dir))
-    
+
     def write_frame(
         self,
         frame: np.ndarray,
@@ -163,15 +162,15 @@ class OutputWriter:
         # Write annotated frame to video
         if self.save_annotated and self.video_writer and self.video_writer.isOpened():
             self.video_writer.write(frame)
-        
+
         # Update track data for final output
         for obj in tracked_objects:
             self._accumulate_track_data(obj, frame_id=frame_id)
-    
+
     def _accumulate_track_data(self, obj: Any, frame_id: int) -> None:
         """Accumulate track data for final output generation."""
         track_id = obj.track_id
-        
+
         # Find or create track record
         track_record = next((t for t in self.all_tracks if t["track_id"] == track_id), None)
         if track_record is None:
@@ -194,11 +193,11 @@ class OutputWriter:
             track_record["last_frame"] = frame_id
             track_record["total_frames"] += 1
             track_record["frame_ids"].append(frame_id)
-        
+
         # Update trajectory (normalized coordinates)
         if obj.trajectory:
             track_record["trajectory"] = obj.trajectory.copy()
-        
+
         # Update velocity
         if obj.velocity != (0.0, 0.0):
             track_record["velocity_history"].append({
@@ -206,7 +205,7 @@ class OutputWriter:
                 "vx": obj.velocity[0],
                 "vy": obj.velocity[1],
             })
-        
+
         # Update bbox history
         if hasattr(obj, 'bbox_norm') and obj.bbox_norm:
             track_record["bbox_history"].append({
@@ -215,50 +214,50 @@ class OutputWriter:
                 "confidence": obj.confidence,
             })
             track_record["confidence_history"].append(obj.confidence)
-        
+
         # Update state
         track_record["state"] = obj.state.value if hasattr(obj.state, 'value') else str(obj.state)
-    
+
     def finalize(self, tracks: list, stats: ProcessingStats) -> dict:
         """Finalize all outputs and return paths."""
         output_paths = {}
-        
+
         # Finalize video
         if self.video_writer:
             self.video_writer.release()
             self.video_writer = None
             output_paths["video"] = str(self.output_dir / "annotated_video.mp4")
             logger.info("video_finalized", path=output_paths["video"])
-        
+
         # Finalize tracks JSON
         if self.save_tracks_json and self.tracks_file:
             self._write_tracks_json(tracks, stats)
             self.tracks_file.close()
             self.tracks_file = None
             output_paths["tracks_json"] = str(self.output_dir / "tracks.json")
-        
+
         # Finalize GeoJSON
         if self.save_tracks_geojson and self.geojson_file:
             self._write_geojson(tracks)
             self.geojson_file.close()
             self.geojson_file = None
             output_paths["geojson"] = str(self.output_dir / "tracks.geojson")
-        
+
         # Finalize motion CSV
         if self.save_motion_csv and self.motion_csv_file:
             self._write_motion_csv(tracks)
             self.motion_csv_file.close()
             self.motion_csv_file = None
             output_paths["motion_csv"] = str(self.output_dir / "motion_summary.csv")
-        
+
         # Finalize summary
         if self.save_summary:
             summary_path = self._write_summary(tracks, stats)
             output_paths["summary"] = str(summary_path)
-        
+
         logger.info("outputs_finalized", paths=list(output_paths.values()))
         return output_paths
-    
+
     def _write_tracks_json(self, tracks: list, stats: ProcessingStats) -> None:
         """Write complete tracks JSON."""
         for t in tracks:
@@ -283,7 +282,7 @@ class OutputWriter:
                 "min_box_area": 10.0,
             },
         }
-        
+
         # Prepare track features - use self.all_tracks (accumulated during frame processing)
         features = []
         for track in tracks:
@@ -292,7 +291,7 @@ class OutputWriter:
             velocity_history = track.get("velocity_history", [])
             confidence_history = track.get("confidence_history", [])
             bbox_history = track.get("bbox_history", [])
-            
+
             # Convert trajectory points to Python floats (handle numpy floats)
             traj_points = []
             for p in trajectory:
@@ -302,21 +301,21 @@ class OutputWriter:
                     traj_points.append((float(p), 0.0))
                 else:
                     traj_points.append((0.0, 0.0))
-            
+
             distance_norm = 0.0
             if len(traj_points) >= 2:
                 for i in range(1, len(traj_points)):
                     dx = traj_points[i][0] - traj_points[i-1][0]
                     dy = traj_points[i][1] - traj_points[i-1][1]
                     distance_norm += (dx**2 + dy**2)**0.5
-            
+
             speed_avg = 0.0
             speed_max = 0.0
             if velocity_history:
                 speeds = [(v["vx"]**2 + v["vy"]**2)**0.5 for v in velocity_history]
                 speed_avg = sum(speeds) / len(speeds)
                 speed_max = max(speeds)
-            
+
             direction_changes = 0
             if len(velocity_history) >= 3:
                 for i in range(2, len(velocity_history)):
@@ -329,13 +328,13 @@ class OutputWriter:
                         cos_angle = dot / (norm1 * norm2)
                         if cos_angle < -0.5:  # > 120 degrees
                             direction_changes += 1
-            
+
             conf_avg = sum(confidence_history) / len(confidence_history) if confidence_history else 0
             conf_min = min(confidence_history) if confidence_history else 0
-            
+
             bbox_areas = [b["bbox"][2] * b["bbox"][3] for b in bbox_history] if bbox_history else []
             bbox_area_avg = sum(bbox_areas) / len(bbox_areas) if bbox_areas else 0
-            
+
             # Create GeoJSON feature
             feature = {
                 "type": "Feature",
@@ -370,7 +369,7 @@ class OutputWriter:
             }
             # Convert feature to Python native types for JSON serialization
             features.append(_to_python_native(feature))
-        
+
         # Write JSON
         output = {
             "metadata": metadata,
@@ -380,17 +379,17 @@ class OutputWriter:
                 "active_at_end": len([t for t in tracks if t.get("state") == "ACTIVE"]),
                 "classes_distribution": self._get_class_distribution(tracks),
                 "total_distance_norm": round(sum(
-                    sum(((traj[i][0]-traj[i-1][0])**2 + (traj[i][1]-traj[i-1][1])**2)**0.5 
+                    sum(((traj[i][0]-traj[i-1][0])**2 + (traj[i][1]-traj[i-1][1])**2)**0.5
                         for i in range(1, len(traj)))
-                    for t in tracks 
+                    for t in tracks
                     for traj in [[(float(p[0]), float(p[1])) for p in t.get("trajectory", []) if isinstance(p, (list, tuple)) and len(p) >= 2]]
                     if len(traj) >= 2
                 ), 6),
             }
         }
-        
+
         json.dump(_to_python_native(output), self.tracks_file, indent=2)
-    
+
     def _write_geojson(self, tracks: list) -> None:
         """Write complete GeoJSON FeatureCollection."""
         features = []
@@ -398,7 +397,7 @@ class OutputWriter:
             trajectory = track.get("trajectory", [])
             if not trajectory:
                 continue
-            
+
             # Convert trajectory points to Python floats
             traj_points = []
             for p in trajectory:
@@ -408,7 +407,7 @@ class OutputWriter:
                     traj_points.append((float(p), 0.0))
                 else:
                     traj_points.append((0.0, 0.0))
-            
+
             feature = {
                 "type": "Feature",
                 "id": f"track_{track['track_id']}",
@@ -428,24 +427,24 @@ class OutputWriter:
                 }
             }
             features.append(_to_python_native(feature))
-        
+
         geojson = {
             "type": "FeatureCollection",
             "features": features
         }
         json.dump(_to_python_native(geojson), self.geojson_file, indent=2)
         self.geojson_file.write('\n')
-    
+
     def _write_motion_csv(self, tracks: list) -> None:
         """Write motion summary CSV."""
         writer = csv.writer(self.motion_csv_file)
-        
+
         for track in tracks:
             trajectory = track.get("trajectory", [])
             velocity_history = track.get("velocity_history", [])
             confidence_history = track.get("confidence_history", [])
             bbox_history = track.get("bbox_history", [])
-            
+
             # Convert trajectory points to Python floats
             traj_points = []
             for p in trajectory:
@@ -455,7 +454,7 @@ class OutputWriter:
                     traj_points.append((float(p), 0.0))
                 else:
                     traj_points.append((0.0, 0.0))
-            
+
             distance_pixels = 0.0
             distance_norm = 0.0
             if len(traj_points) >= 2:
@@ -465,14 +464,14 @@ class OutputWriter:
                     dist = (dx**2 + dy**2)**0.5
                     distance_pixels += dist
                     distance_norm += ((traj_points[i][0] - traj_points[i-1][0])**2 + (traj_points[i][1] - traj_points[i-1][1])**2)**0.5
-            
+
             speed_avg = 0.0
             speed_max = 0.0
             if velocity_history:
                 speeds = [(v["vx"]**2 + v["vy"]**2)**0.5 for v in velocity_history]
                 speed_avg = sum(speeds) / len(speeds)
                 speed_max = max(speeds)
-            
+
             direction_changes = 0
             if len(velocity_history) >= 3:
                 for i in range(2, len(velocity_history)):
@@ -485,13 +484,13 @@ class OutputWriter:
                         cos_angle = dot / (norm1 * norm2)
                         if cos_angle < -0.5:
                             direction_changes += 1
-            
+
             conf_avg = sum(confidence_history) / len(confidence_history) if confidence_history else 0
             conf_min = min(confidence_history) if confidence_history else 0
-            
+
             bbox_areas = [b["bbox"][2] * b["bbox"][3] for b in bbox_history] if bbox_history else []
             bbox_area_avg = sum(bbox_areas) / len(bbox_areas) if bbox_areas else 0
-            
+
             writer.writerow([
                 track["track_id"],
                 track["class_name"],
@@ -511,61 +510,61 @@ class OutputWriter:
                 round(bbox_area_avg, 6),
                 len(bbox_history),
             ])
-    
+
     def _write_summary(self, tracks: list, stats: ProcessingStats) -> Path:
         """Write human-readable summary."""
         summary_path = self.output_dir / "summary.txt"
-        
+
         with open(summary_path, 'w') as f:
             f.write("AERIAL AI PLATFORM - VIDEO PROCESSING SUMMARY\n")
             f.write("=" * 60 + "\n\n")
-            
+
             f.write(f"Video Source: {getattr(self, 'source', 'unknown')}\n")
             f.write(f"Processing Time: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stats.start_time))}\n")
             f.write(f"Duration: {stats.processing_time_sec:.1f} seconds\n\n")
-            
+
             f.write("VIDEO PROPERTIES:\n")
             f.write(f"  FPS: {getattr(self, 'fps', 'N/A')}\n")
             f.write(f"  Resolution: {getattr(self, 'resolution', 'N/A')}\n")
             f.write(f"  Total Frames: {stats.total_frames}\n")
             f.write(f"  Frames Processed: {stats.frames_processed}\n")
             f.write(f"  Frames Skipped: {stats.frames_skipped}\n\n")
-            
+
             f.write("PERFORMANCE:\n")
             f.write(f"  Effective FPS: {stats.effective_fps:.1f}\n")
             f.write(f"  Avg Inference: {stats.avg_inference_ms:.1f} ms\n")
             f.write(f"  Total Inference Time: {stats.inference_time_total_sec:.1f}s\n")
             f.write(f"  Total Tracking Time: {stats.tracking_time_total_sec:.1f}s\n\n")
-            
+
             f.write("DETECTIONS & TRACKS:\n")
             f.write(f"  Total Detections: {stats.total_detections}\n")
             f.write(f"  Total Tracks: {stats.total_tracks}\n")
             f.write(f"  Active Tracks at End: {stats.active_tracks_at_end}\n\n")
-            
+
             f.write("TRACKS BY CLASS:\n")
             class_dist = self._get_class_distribution(tracks)
             for cls, count in sorted(class_dist.items(), key=lambda x: -x[1]):
                 f.write(f"  {cls}: {count} tracks\n")
             f.write("\n")
-            
+
             f.write("MOTION METRICS:\n")
             total_distance = sum(
-                sum(((traj[i][0]-traj[i-1][0])**2 + (traj[i][1]-traj[i-1][1])**2)**0.5 
+                sum(((traj[i][0]-traj[i-1][0])**2 + (traj[i][1]-traj[i-1][1])**2)**0.5
                     for i in range(1, len(traj)))
-                for t in tracks 
+                for t in tracks
                 for traj in [[(float(p[0]), float(p[1])) for p in t.get("trajectory", []) if isinstance(p, (list, tuple)) and len(p) >= 2]]
                 if len(traj) >= 2
             )
             f.write(f"  Total Distance (norm): {total_distance:.3f}\n")
-            
+
             if stats.errors:
                 f.write(f"\nERRORS ({len(stats.errors)}):\n")
                 for err in stats.errors[:10]:
                     f.write(f"  - {err}\n")
-        
+
         logger.info("summary_written", path=str(summary_path))
         return summary_path
-    
+
     def _get_class_distribution(self, tracks: list | None = None) -> dict[str, int]:
         """Get distribution of tracks by class."""
         tracks = tracks if tracks is not None else self.all_tracks
@@ -574,7 +573,7 @@ class OutputWriter:
             cls = track.get("class_name", "unknown")
             dist[cls] = dist.get(cls, 0) + 1
         return dist
-    
+
     def close(self) -> None:
         """Close all open resources."""
         if self.video_writer:

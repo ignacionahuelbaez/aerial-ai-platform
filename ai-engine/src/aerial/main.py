@@ -5,17 +5,15 @@ Runs the job processor and stream processor as background workers.
 """
 
 import asyncio
+import contextlib
 import signal
 import sys
-from contextlib import asynccontextmanager
 
 from aerial.config import settings
-from aerial.database import init_db, close_db
-from aerial.logging import setup_logging, get_logger
-from aerial.metrics import get_metrics
+from aerial.database import close_db, init_db
+from aerial.logging import get_logger, setup_logging
 from aerial.perception.pipeline import PerceptionPipeline, PipelineConfig, StreamProcessor
 from aerial.queue.redis_queue import get_job_queue, job_processor
-from aerial.queue.events import get_event_publisher
 
 logger = get_logger(__name__)
 
@@ -52,7 +50,7 @@ class Worker:
         self.stream_processor = StreamProcessor(self.pipeline)
 
         # Start job processor
-        job_queue = get_job_queue()
+        get_job_queue()
         self._job_processor_task = asyncio.create_task(
             job_processor(self._handle_job, concurrency=2)
         )
@@ -62,7 +60,6 @@ class Worker:
     async def _handle_job(self, job_message) -> None:
         """Handle a job from the queue."""
         from aerial.database import get_session
-        from aerial.database.models import Job
         from aerial.database.repositories import JobRepository
 
         logger.info("processing_job", job_id=str(job_message.job_id))
@@ -87,10 +84,8 @@ class Worker:
 
         if hasattr(self, "_job_processor_task"):
             self._job_processor_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._job_processor_task
-            except asyncio.CancelledError:
-                pass
 
         await close_db()
         logger.info("worker_stopped")
@@ -125,7 +120,7 @@ async def main() -> None:
         while not _worker._shutdown:
             await asyncio.sleep(1)
     except Exception as e:
-        logger.error("worker_fatal_error", error=str(e))
+        logger.exception("worker_fatal_error", error=str(e))
         sys.exit(1)
     finally:
         await _worker.stop()

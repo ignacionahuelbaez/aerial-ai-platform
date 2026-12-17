@@ -5,13 +5,11 @@ Handles loading, caching, and benchmarking of detection models (YOLOv11, etc.)
 Supports PyTorch, ONNX Runtime, and TensorRT backends.
 """
 
-import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import torch
 from ultralytics import YOLO
@@ -19,11 +17,10 @@ from ultralytics import YOLO
 from aerial.config import settings
 from aerial.logging import get_logger
 from aerial.metrics import (
-    INFERENCE_DURATION,
-    INFERENCE_BATCH_SIZE,
     GPU_MEMORY_USED,
     GPU_UTILIZATION,
-    increment_counter,
+    INFERENCE_BATCH_SIZE,
+    INFERENCE_DURATION,
     observe_histogram,
     set_gauge,
 )
@@ -145,11 +142,11 @@ class ModelRegistry:
             return model_info
 
         except Exception as e:
-            logger.error("model_load_failed", name=name, error=str(e))
+            logger.exception("model_load_failed", name=name, error=str(e))
             model_info.loaded = False
             raise
 
-    def _warmup(self, model_info: ModelInfo, iterations: int = None) -> None:
+    def _warmup(self, model_info: ModelInfo, iterations: int | None = None) -> None:
         """Warmup model with dummy inputs."""
         iterations = iterations or settings.models.warmup_iterations
         dummy_input = torch.randn(1, 3, *model_info.input_shape).to(model_info.device)
@@ -201,7 +198,7 @@ class ModelRegistry:
     async def benchmark_model(
         self,
         name: str,
-        batch_sizes: list[int] = None,
+        batch_sizes: list[int] | None = None,
         iterations: int = 100,
     ) -> dict[str, Any]:
         """Benchmark model inference performance."""
@@ -299,8 +296,8 @@ class ModelRegistry:
             "trtexec",
             f"--onnx={onnx_path}",
             f"--saveEngine={output_path}",
-            f"--fp16" if precision in ("fp16", "int8") else "",
-            f"--int8" if precision == "int8" else "",
+            "--fp16" if precision in ("fp16", "int8") else "",
+            "--int8" if precision == "int8" else "",
             "--explicitBatch",
             "--workspace=4096",  # 4GB
         ]

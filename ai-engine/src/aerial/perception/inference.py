@@ -8,9 +8,6 @@ Supports dynamic batching, async execution, and automatic fallback.
 import asyncio
 import time
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
-from uuid import UUID
 
 import numpy as np
 import torch
@@ -18,14 +15,12 @@ import torch
 from aerial.config import settings
 from aerial.logging import get_logger
 from aerial.metrics import (
-    INFERENCE_DURATION,
     INFERENCE_BATCH_SIZE,
-    GPU_MEMORY_USED,
+    INFERENCE_DURATION,
     observe_histogram,
-    set_gauge,
     track_duration,
 )
-from aerial.perception.models import ModelRegistry, get_model_registry
+from aerial.perception.models import get_model_registry
 from aerial.perception.preprocess import ProcessedFrame, collate_batch, unletterbox_coords
 
 logger = get_logger(__name__)
@@ -64,7 +59,6 @@ class InferenceSession:
             self.model = self.model_info.model
             self.model.eval()
         elif backend == "onnx":
-            import onnxruntime as ort
             self.session = self.model_info.model
             self.input_name = self.session.get_inputs()[0].name
             self.output_names = [o.name for o in self.session.get_outputs()]
@@ -78,9 +72,9 @@ class InferenceSession:
     def _init_tensorrt(self) -> None:
         """Initialize TensorRT execution context."""
         try:
-            import tensorrt as trt
-            import pycuda.driver as cuda
             import pycuda.autoinit
+            import pycuda.driver as cuda
+            import tensorrt as trt
 
             self.trt_logger = trt.Logger(trt.Logger.WARNING)
             self.trt_runtime = trt.Runtime(self.trt_logger)
@@ -170,7 +164,6 @@ class InferenceSession:
 
     def _infer_onnx(self, frames: list[ProcessedFrame]) -> list[InferenceResult]:
         """ONNX Runtime inference."""
-        import onnxruntime as ort
 
         batch = collate_batch(frames).numpy()
         batch_size = batch.shape[0]
@@ -196,7 +189,6 @@ class InferenceSession:
     def _infer_tensorrt(self, frames: list[ProcessedFrame]) -> list[InferenceResult]:
         """TensorRT inference."""
         import pycuda.driver as cuda
-        import tensorrt as trt
 
         batch = collate_batch(frames).numpy()
         batch_size = batch.shape[0]
@@ -447,7 +439,7 @@ class InferenceEngine:
             self.primary_session = InferenceSession(self.model_name)
             logger.info("primary_inference_session_created", model=self.model_name, backend=self.primary_session.model_info.backend)
         except Exception as e:
-            logger.error("primary_session_failed", error=str(e))
+            logger.exception("primary_session_failed", error=str(e))
             raise
 
         # Try to create fallback (ONNX Runtime CPU)
@@ -466,7 +458,7 @@ class InferenceEngine:
         try:
             return await self.primary_session.infer_batch(frames)
         except Exception as e:
-            logger.error("primary_inference_failed", error=str(e))
+            logger.exception("primary_inference_failed", error=str(e))
             if self.fallback_session:
                 logger.info("falling_back_to_onnx_cpu")
                 return await self.fallback_session.infer_batch(frames)

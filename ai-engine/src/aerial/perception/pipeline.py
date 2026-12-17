@@ -4,47 +4,40 @@ Main perception pipeline orchestrator for Aerial AI Engine.
 Coordinates the full pipeline: ingest  preprocess  inference  tracking  postprocess  storage.
 """
 
-import asyncio
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, AsyncGenerator, Callable
 from uuid import UUID, uuid4
 
 import cv2
 import numpy as np
 
-from aerial.config import settings
 from aerial.database import (
-    get_session,
-    JobRepository,
-    FrameRepository,
     DetectionRepository,
-    TrackRepository,
     EventRepository,
+    FrameRepository,
+    JobRepository,
+    TrackRepository,
+    get_session,
 )
-from aerial.database.models import Job, Frame, Detection, Track, Event, JobStatus
-from aerial.logging import get_logger, CorrelationContext, bind_context, clear_context
+from aerial.database.models import Detection, Event as DBEvent, Frame, Job, JobStatus, Track
+from aerial.logging import get_logger
 from aerial.metrics import (
-    FRAMES_PROCESSED,
-    JOB_PROCESSING_DURATION,
     JOBS_IN_PROGRESS,
-    increment_counter,
-    observe_histogram,
     set_gauge,
-    track_duration,
 )
+from aerial.perception.geo import create_projector_from_metadata
+from aerial.perception.inference import InferenceResult, get_inference_engine
+from aerial.perception.postprocess import EnrichedDetection, PostProcessor
 from aerial.perception.preprocess import (
+    ProcessedFrame,
     preprocess_frame,
     preprocess_sahi,
-    ProcessedFrame,
 )
-from aerial.perception.inference import get_inference_engine, InferenceResult
 from aerial.perception.tracking import TrackManager
-from aerial.perception.geo import create_projector_from_metadata
-from aerial.perception.postprocess import PostProcessor, EnrichedDetection
-from aerial.queue.redis_queue import get_job_queue, JobMessage, FrameMessage
-from aerial.queue.events import get_event_publisher, Event
+from aerial.queue.events import Event as QueueEvent, get_event_publisher
+from aerial.queue.redis_queue import get_job_queue
 
 logger = get_logger(__name__)
 
@@ -60,6 +53,16 @@ class PipelineConfig:
     event_generation: bool = True
     save_annotated: bool = False
     max_concurrent_jobs: int = 2
+
+    # Preprocessing / Inference config (used by process_image and _process_batch)
+    input_shape: tuple[int, int] = (640, 640)
+    letterbox: bool = True
+    letterbox_auto: bool = True
+    letterbox_stride: int = 32
+    confidence_threshold: float = 0.25
+    iou_threshold: float = 0.45
+    max_det: int = 300
+    classes: list[int] | None = None
 
 
 @dataclass
@@ -80,6 +83,15 @@ class PipelineStats:
     @property
     def fps(self) -> float:
         return self.frames_processed / self.elapsed if self.elapsed > 0 else 0
+
+
+@dataclass
+class PerceptionOutput:
+    """Output of the perception pipeline for a single image."""
+    detections: list
+    tracks: list
+    events: list
+    stats: dict
 
 
 class PerceptionPipeline:
@@ -111,18 +123,17 @@ class PerceptionPipeline:
     async def process_image(self, image: "np.ndarray", frame_id: int = 0) -> "PerceptionOutput":
         """
         Process a single image through the full perception pipeline.
-        
+
         Args:
             image: Input image as numpy array (BGR format)
-            
+
         Returns:
             PerceptionOutput with detections, tracks, events
         """
-        from aerial.perception.preprocess import preprocess_frame, ProcessedFrame
-        from aerial.perception.postprocess import PostProcessor, EnrichedDetection
-        from uuid import uuid4
         import time
-        
+
+        from aerial.perception.preprocess import preprocess_frame
+
         # Preprocess
         processed = preprocess_frame(
             image_data=image,
@@ -131,10 +142,10 @@ class PerceptionPipeline:
             letterbox_auto=self.config.letterbox_auto if hasattr(self.config, 'letterbox_auto') else True,
             letterbox_stride=self.config.letterbox_stride if hasattr(self.config, 'letterbox_stride') else 32,
         )
-        
+
         # Inference
         inference_results = await self.inference_engine.infer([processed])
-        
+
         # Convert to EnrichedDetection
         result = inference_results[0]
         detections = []
@@ -153,7 +164,7 @@ class PerceptionPipeline:
                 timestamp_ns=int(time.time() * 1e9),
             )
             detections.append(det)
-        
+
         # Tracking
         tracked_objects = []
         if self.track_manager:
@@ -162,7 +173,7 @@ class PerceptionPipeline:
                 frame_shape=processed.original_shape,
                 frame_id=frame_id,
             )
-        
+
         # Post-process
         events = []
         if self.post_processor:
@@ -178,18 +189,7 @@ class PerceptionPipeline:
                 track_manager=self.track_manager,
             )
             detections = enriched_detections
-        
-        # Create output object
-        from dataclasses import dataclass
-        from typing import Any
-        
-        @dataclass
-        class PerceptionOutput:
-            detections: list
-            tracks: list
-            events: list
-            stats: dict
-        
+
         return PerceptionOutput(
             detections=detections,
             tracks=tracked_objects,
@@ -267,7 +267,7 @@ class PerceptionPipeline:
                 logger.info("job_completed", job_id=str(job.job_id), stats=self.stats.__dict__)
 
             except Exception as e:
-                logger.error("job_failed", job_id=str(job.job_id), error=str(e))
+                logger.exception("job_failed", job_id=str(job.job_id), error=str(e))
                 await job_repo.update_status(
                     job.job_id,
                     JobStatus.FAILED,
@@ -304,7 +304,7 @@ class PerceptionPipeline:
             raise ValueError(f"Cannot open video: {video_path}")
 
         fps = cap.get(cv2.CAP_PROP_FPS)
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
         frame_number = 0
         while True:
@@ -364,62 +364,174 @@ class PerceptionPipeline:
         detection_repo: DetectionRepository,
         track_repo: TrackRepository,
         event_repo: EventRepository,
-    ) -> tuple[list[Detection], list[Track], list[Event]]:
-        """Process a batch of frames through the full pipeline."""
-        # Prepare frame data for preprocessing
+    ) -> tuple[list[Detection], list[Track], list[DBEvent]]:
+        """Process a batch of frames through the full pipeline: preprocess -> inference -> tracking -> geo -> postprocess -> persist."""
+
+        from aerial.perception.preprocess import preprocess_frame
+
+        # 1. Load frame data from storage
         frame_datas = []
         for fr in frame_records:
-            # In real implementation, load from storage_uri
-            # For now, create dummy frame data
             frame_datas.append({
                 "frame_id": fr.frame_id,
-                "data": b"",  # Would load from storage
+                "frame_number": fr.frame_number,
+                "timestamp_ns": fr.timestamp_ns,
                 "width": fr.width or 640,
                 "height": fr.height or 640,
                 "metadata": fr.camera_pose or {},
+                "storage_uri": fr.storage_uri,
             })
 
-        # Preprocess
+        # 2. Preprocess each frame (with SAHI if enabled and image is large)
         processed_frames = []
-        for fd in frame_datas:
-            # This is where we'd decode actual image data
-            # For now, create dummy processed frames
-            pf = ProcessedFrame(
-                tensor=np.zeros((3, 640, 640), dtype=np.float32),  # placeholder
-                original_shape=(fd["height"], fd["width"]),
-                scale=1.0,
-                padding=(0, 0, 0, 0),
-            )
-            processed_frames.append(pf)
+        frame_metadata = []  # Keep track of metadata per processed frame
 
-        # Inference
+        for fd in frame_datas:
+            # In a real implementation, load image from storage_uri
+            # For now, we create a placeholder - actual image loading would happen here
+            # The storage_uri should point to the frame image file
+            image_data = fd.get("storage_uri", "")
+
+            # Determine if SAHI should be used for this frame
+            use_sahi = (
+                self.config.sahi_enabled
+                and fd["width"] > self.config.input_shape[0]
+                and fd["height"] > self.config.input_shape[1]
+            )
+
+            if use_sahi and image_data:
+                # SAHI preprocessing for large images
+                sahi_frames = preprocess_sahi(
+                    image_data=image_data,
+                    tile_size=self.config.input_shape[0],
+                    overlap=0.2,
+                    target_shape=self.config.input_shape,
+                )
+                for sf in sahi_frames:
+                    processed_frames.append(sf)
+                    frame_metadata.append({
+                        "frame_id": fd["frame_id"],
+                        "frame_number": fd["frame_number"],
+                        "timestamp_ns": fd["timestamp_ns"],
+                        "original_shape": (fd["height"], fd["width"]),
+                        "metadata": fd["metadata"],
+                        "is_sahi_tile": True,
+                    })
+            else:
+                # Standard preprocessing
+                if image_data:
+                    pf = preprocess_frame(
+                        image_data=image_data,
+                        target_shape=self.config.input_shape,
+                        letterbox=self.config.letterbox,
+                        letterbox_auto=self.config.letterbox_auto,
+                        letterbox_stride=self.config.letterbox_stride,
+                    )
+                else:
+                    # Placeholder for testing
+                    pf = ProcessedFrame(
+                        tensor=np.zeros((3, *self.config.input_shape), dtype=np.float32),
+                        original_shape=(fd["height"], fd["width"]),
+                        scale=1.0,
+                        padding=(0, 0, 0, 0),
+                    )
+                processed_frames.append(pf)
+                frame_metadata.append({
+                    "frame_id": fd["frame_id"],
+                    "frame_number": fd["frame_number"],
+                    "timestamp_ns": fd["timestamp_ns"],
+                    "original_shape": (fd["height"], fd["width"]),
+                    "metadata": fd["metadata"],
+                    "is_sahi_tile": False,
+                })
+
+        if not processed_frames:
+            logger.warning("no_frames_to_process", job_id=str(job.job_id))
+            return [], [], []
+
+        # 3. Inference
         inference_results = await self.inference_engine.infer(processed_frames)
 
-        # Tracking
-        enriched_detections = []
+        # 4. Tracking
         if self.track_manager:
-            # Convert inference results to format expected by track manager
-            track_detections = self.track_manager.update(
-                inference_results,
-                (frame_records[0].height or 640, frame_records[0].width or 640),
-                frame_records[0].frame_number or 0,
+            # The track_manager.update returns TrackedObject list with track info
+            # We need to process each frame's results through tracking
+            for _i, (result, meta) in enumerate(zip(inference_results, frame_metadata, strict=False)):
+                frame_shape = meta["original_shape"]
+                frame_number = meta["frame_number"] or 0
+                timestamp_ns = meta["timestamp_ns"]
+
+                self.track_manager.update(
+                    inference_results=[result],  # Process one frame at a time for proper tracking
+                    frame_shape=frame_shape,
+                    frame_id=frame_number,
+                )
+                # The track_manager internally updates track state
+                # Results will be used in post-processing
+
+        # 5. Post-processing (geo-registration, filtering, enrichment, event generation)
+        # We need to group results by original frame (in case of SAHI tiles)
+        # For simplicity, process each frame's results through post_processor
+
+        all_enriched_detections = []
+        all_events = []
+
+        # Load zones for this job (for zone enter/exit events)
+        zones = await self._load_zones_for_job(job.job_id)
+
+        for _i, (result, meta) in enumerate(zip(inference_results, frame_metadata, strict=False)):
+            frame_shape = meta["original_shape"]
+            frame_id = meta["frame_id"]
+            frame_number = meta["frame_number"] or 0
+            timestamp_ns = meta["timestamp_ns"]
+            frame_meta = meta["metadata"]
+
+            # Create geo-projector from frame metadata if geo enabled
+            projector = None
+            if self.config.geo_enabled and frame_meta:
+                projector = create_projector_from_metadata(frame_meta, frame_shape)
+
+            # Set projector on post_processor
+            if projector:
+                self.post_processor.set_projector(projector)
+
+            # Run post-processing for this frame
+            enriched_detections, events = await self.post_processor.process(
+                inference_results=[result],
+                frame_shape=frame_shape,
+                frame_id=frame_id,
+                timestamp_ns=timestamp_ns,
+                frame_image=None,  # Would load from storage for attribute enrichment
+                metadata=frame_meta,
+                job_id=job.job_id,
+                stream_id=None,
+                track_manager=self.track_manager,
+                zones=zones,
             )
-            # Merge tracking info back to detections
-            for i, result in enumerate(inference_results):
-                # Convert to enriched detections
-                pass
 
-        # Post-processing (geo, filter, enrich, events)
-        # This would use the PostProcessor with projector from frame metadata
+            all_enriched_detections.extend(enriched_detections)
+            all_events.extend(events)
 
-        # Persist results
-        detections_saved = await self._save_detections(frame_records, inference_results, detection_repo)
-        tracks_saved = await self._save_tracks(job, frame_records, track_repo)
-        events_saved = await self._save_events(job, frame_records, event_repo)
+        # 6. Persist results to database
+        # Save detections
+        detections_saved = await self._save_detections_from_enriched(
+            frame_records, all_enriched_detections, inference_results, detection_repo
+        )
+
+        # Save tracks
+        tracks_saved = await self._save_tracks_from_manager(job, track_repo)
+
+        # Save events
+        events_saved = await self._save_events_from_list(job, all_events, event_repo)
+
+        # 7. Publish events to Redis PubSub for WebSocket subscribers
+        if all_events:
+            await self.event_publisher.publish_batch(all_events)
 
         # Update stats
         self.stats.frames_processed += len(frame_records)
         self.stats.detections_total += len(detections_saved)
+        self.stats.events_generated += len(all_events)
         if self.track_manager:
             self.stats.tracks_active = len(self.track_manager.get_active_tracks())
 
@@ -434,7 +546,7 @@ class PerceptionPipeline:
         """Save detections to database."""
         detections = []
 
-        for frame_record, result in zip(frame_records, inference_results):
+        for frame_record, result in zip(frame_records, inference_results, strict=False):
             for i in range(len(result.boxes)):
                 det = Detection(
                     frame_id=frame_record.frame_id,
@@ -483,10 +595,132 @@ class PerceptionPipeline:
         job: Job,
         frame_records: list[Frame],
         event_repo: EventRepository,
-    ) -> list[Event]:
+    ) -> list[DBEvent]:
         """Save events to database."""
         # Events are published via pub/sub, also persisted here
         return []
+
+    async def _load_zones_for_job(self, job_id: UUID) -> list[dict]:
+        """Load zones for a job from database."""
+        try:
+            from aerial.database import get_session
+            from aerial.database.repositories import ZoneRepository
+
+            async with get_session() as session:
+                zone_repo = ZoneRepository(session)
+                zones = await zone_repo.list()  # Get all zones, could filter by job later
+
+                return [
+                    {
+                        "zone_id": str(zone.zone_id),
+                        "name": zone.name,
+                        "polygon": zone.geometry,
+                        "zone_type": zone.zone_type,
+                    }
+                    for zone in zones
+                ]
+        except Exception as e:
+            logger.warning("failed_to_load_zones", job_id=str(job_id), error=str(e))
+            return []
+
+    async def _save_detections_from_enriched(
+        self,
+        frame_records: list[Frame],
+        enriched_detections: list,
+        inference_results: list[InferenceResult],
+        detection_repo: DetectionRepository,
+    ) -> list[Detection]:
+        """Save enriched detections (with geo data) to database."""
+        detections = []
+
+        # Create a mapping from frame_id to frame_record for easy lookup
+        frame_map = {fr.frame_id: fr for fr in frame_records}
+
+        for det in enriched_detections:
+            frame_record = frame_map.get(det.frame_id)
+            if not frame_record:
+                continue
+
+            # Build geo_location dict if available
+            geo_location = None
+            uncertainty_m = None
+            if det.geo_location:
+                from geoalchemy2 import WKTElement
+                geo_location = WKTElement(
+                    f"POINT({det.geo_location.lon} {det.geo_location.lat})",
+                    srid=4326
+                )
+                uncertainty_m = det.geo_location.uncertainty_m
+
+            det_obj = Detection(
+                frame_id=det.frame_id,
+                job_id=frame_record.job_id,
+                track_id=det.track_id,
+                class_name=det.class_name,
+                class_id=det.class_id,
+                confidence=det.confidence,
+                bbox=det.bbox,
+                polygon=det.polygon,
+                geo_location=geo_location,
+                uncertainty_m=uncertainty_m,
+                attributes=det.attributes,
+            )
+            detections.append(det_obj)
+
+        if detections:
+            await detection_repo.bulk_insert(detections)
+        return detections
+
+    async def _save_tracks_from_manager(self, job: Job, track_repo: TrackRepository) -> list[Track]:
+        """Save tracks from track manager to database."""
+        if not self.track_manager:
+            return []
+
+        tracks = []
+        for track_info in self.track_manager.get_all_tracks():
+            # Build trajectory as LINESTRING if available
+            trajectory = None
+            if track_info.get("trajectory"):
+                from geoalchemy2 import WKTElement
+                coords = track_info["trajectory"]
+                if len(coords) >= 2:
+                    wkt_coords = ", ".join([f"{lon} {lat}" for lon, lat in coords])
+                    trajectory = WKTElement(f"LINESTRING({wkt_coords})", srid=4326)
+
+            track = Track(
+                job_id=job.job_id,
+                class_name=track_info["class_name"],
+                state=track_info.get("state", "ACTIVE"),
+                trajectory=trajectory,
+                metadata=track_info.get("metadata", {}),
+            )
+            tracks.append(track)
+
+        if tracks:
+            await track_repo.bulk_insert(tracks)
+        return tracks
+
+    async def _save_events_from_list(self, job: Job, events: list, event_repo: EventRepository) -> list[DBEvent]:
+        """Save events to database."""
+        if not events:
+            return []
+
+        event_objects = []
+        for event in events:
+            event_obj = DBEvent(
+                event_type=event.event_type,
+                job_id=job.job_id,
+                track_id=event.data.get("track_id") if event.data else None,
+                zone_id=event.data.get("zone_id") if event.data else None,
+                detection_snapshot=event.data,
+                metadata=event.data.get("metadata", {}) if event.data else {},
+                timestamp_ns=event.timestamp_ns,
+            )
+            event_objects.append(event_obj)
+
+        if event_objects:
+            await event_repo.bulk_insert(event_objects)
+        return event_objects
 
     @staticmethod
     def _class_id_to_name(class_id: int) -> str:
@@ -514,15 +748,46 @@ class StreamProcessor:
         self.pipeline = pipeline
         self.frame_queue = None
         self._running = False
+        self._zones_cache: list[dict] | None = None
+
+    async def _load_zones_for_stream(self, stream_id: UUID) -> list[dict]:
+        """Load zones for a stream from database."""
+        if self._zones_cache is not None:
+            return self._zones_cache
+
+        try:
+            from aerial.database import get_session
+            from aerial.database.repositories import ZoneRepository
+
+            async with get_session() as session:
+                zone_repo = ZoneRepository(session)
+                zones = await zone_repo.list()
+
+                self._zones_cache = [
+                    {
+                        "zone_id": str(zone.zone_id),
+                        "name": zone.name,
+                        "polygon": zone.geometry,
+                        "zone_type": zone.zone_type,
+                    }
+                    for zone in zones
+                ]
+                return self._zones_cache
+        except Exception as e:
+            logger.warning("failed_to_load_zones_for_stream", stream_id=str(stream_id), error=str(e))
+            return []
 
     async def process_stream(
         self,
         stream_id: UUID,
         frame_generator: AsyncGenerator[tuple[bytes, dict], None],
-    ) -> AsyncGenerator[Event, None]:
+    ) -> AsyncGenerator[QueueEvent, None]:
         """Process live stream frames and yield events."""
         self._running = True
         frame_number = 0
+
+        # Load zones for this stream
+        zones = await self._load_zones_for_stream(stream_id)
 
         async for frame_data, metadata in frame_generator:
             if not self._running:
@@ -544,28 +809,42 @@ class StreamProcessor:
 
                 # Preprocess
                 processed = preprocess_frame(frame_data)
+                frame_shape = (metadata.get("height", 640), metadata.get("width", 640))
 
                 # Inference
                 results = await self.pipeline.inference_engine.infer([processed])
 
                 # Tracking
                 if self.pipeline.track_manager:
-                    enriched = self.pipeline.track_manager.update(
+                    self.pipeline.track_manager.update(
                         results,
-                        (metadata.get("height", 640), metadata.get("width", 640)),
+                        frame_shape,
                         frame_number,
                     )
 
-                    # Post-process
+                    # Post-process with geo-registration and zone events
                     if self.pipeline.post_processor:
-                        detections, events = await self.pipeline.post_processor.process(
+                        # Create geo-projector from frame metadata if available
+                        frame_meta = metadata.get("camera_pose", {})
+                        projector = None
+                        if self.pipeline.config.geo_enabled and frame_meta:
+                            from aerial.perception.geo import create_projector_from_metadata
+                            projector = create_projector_from_metadata(frame_meta, frame_shape)
+
+                        if projector:
+                            self.pipeline.post_processor.set_projector(projector)
+
+                        _detections, events = await self.pipeline.post_processor.process(
                             results,
-                            (metadata.get("height", 640), metadata.get("width", 640)),
+                            frame_shape,
                             frame.frame_id,
                             metadata.get("timestamp_ns", 0),
+                            frame_image=None,
+                            metadata=frame_meta,
                             job_id=None,
                             stream_id=stream_id,
                             track_manager=self.pipeline.track_manager,
+                            zones=zones,
                         )
 
                         # Yield events
@@ -575,8 +854,8 @@ class StreamProcessor:
                 frame_number += 1
 
             except Exception as e:
-                logger.error("stream_frame_error", stream_id=str(stream_id), error=str(e))
-                yield Event.create(
+                logger.exception("stream_frame_error", stream_id=str(stream_id), error=str(e))
+                yield QueueEvent.create(
                     event_type="error",
                     data={"error": str(e), "frame_number": frame_number},
                     stream_id=stream_id,

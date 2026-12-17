@@ -5,23 +5,19 @@ Port of the official ByteTrack tracker (https://github.com/ifzhang/ByteTrack)
 adapted for async pipeline integration.
 """
 
-import numpy as np
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID, uuid4
 
+import numpy as np
+
+from aerial.common.types import TrackedObject, TrackState
 from aerial.config import settings
 from aerial.logging import get_logger
 from aerial.metrics import (
     TRACKS_ACTIVE,
-    TRACKS_CREATED,
-    TRACKS_LOST,
-    TRACK_DURATION,
-    increment_counter,
-    observe_histogram,
     set_gauge,
 )
-from aerial.common.types import TrackedObject, TrackState
 from aerial.perception.postprocess import EnrichedDetection
 
 logger = get_logger(__name__)
@@ -509,7 +505,7 @@ class TrackManager:
         boxes = np.vstack(all_boxes)
         scores = np.hstack(all_scores)
         class_ids = np.hstack(all_class_ids)
-        batch_indices = np.hstack(all_batch_indices)
+        np.hstack(all_batch_indices)
 
         # Convert normalized xywh to pixel x1y1x2y2
         h, w = frame_shape
@@ -602,7 +598,7 @@ class TrackManager:
                 "first_frame": t.start_frame,
                 "last_frame": t.frame_id,
                 "total_frames": t.tracklet_len,
-                "trajectory": [p for p in self.track_history.get(t.uuid, [])],
+                "trajectory": list(self.track_history.get(t.uuid, [])),
                 "velocity_avg": [0.0, 0.0],
                 "distance_traveled_norm": 0.0,
                 "confidence_avg": 0.0,

@@ -2,10 +2,10 @@
 Tracking module for Aerial AI Engine.
 """
 
-from aerial.tracking.manager import TrackingManager, TrackedObject, TrackState
+from aerial.tracking.manager import TrackedObject, TrackingManager, TrackState
 
 __all__ = [
-    "TrackingManager",
-    "TrackedObject",
     "TrackState",
+    "TrackedObject",
+    "TrackingManager",
 ]
